@@ -11,15 +11,16 @@ button,input,select{font:inherit;color:#eee;background:#1f2327;border:1px solid 
 .card{border:1px solid #30353a;border-radius:14px;padding:12px;margin:12px 0}
 .dim{color:#9aa2aa;font-size:14px}.field{display:grid;grid-template-columns:52px 1fr 52px;gap:6px;margin:8px 0}.field input{text-align:center;font-size:24px;width:100%;min-width:0}
 .field label{grid-column:1/-1;font-size:14px;color:#9aa2aa;margin-bottom:-4px}summary{padding:8px 0;color:#9aa2aa}
-#q{width:100%;margin:8px 0}.tabs{display:flex;gap:8px;margin-top:12px}.tabs button{flex:1}.tabs .on{background:#eee;color:#111}.filters{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}.filters select{min-width:0;font-size:16px}h3{margin:18px 0 0;font-size:15px;color:#9aa2aa}
+#q{width:100%;margin:8px 0}.tabs{display:flex;gap:8px;margin-top:12px}.tabs button{flex:1}.tabs .on{background:#eee;color:#111}.filters{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}.filters select{min-width:0;font-size:16px}.checks{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px}.checks label{display:flex;gap:8px;align-items:center;min-height:40px;font-size:15px}.checks input{min-height:0;width:20px;height:20px;flex:none}.row{display:flex;gap:6px;margin:8px 0}.row input{flex:1;min-width:0}h3{margin:18px 0 0;font-size:15px;color:#9aa2aa}
 </style></head><body><main>
 <div class="top"><h1>Workout</h1><select id="unit" aria-label="Weight unit"><option>lb</option><option>kg</option></select></div>
-<div class="tabs"><button id="tabW">Workout</button><button id="tabC">Exercises</button></div>
+<div class="tabs"><button id="tabW">Workout</button><button id="tabC">Exercises</button><button id="tabE">Equipment</button></div>
 <p class="dim" id="warn"></p><div id="workout"><div id="list"></div>
 <button class="pri" id="addBtn">+ Add exercise</button>
 <p><button id="finish">Finish workout</button> <button id="exp">Export backup</button> <button id="imp">Import backup</button><input type="file" id="file" accept=".json,application/json" hidden></p>
 <div id="past"></div></div>
-<div id="picker" hidden><input id="q" placeholder="Search name, muscle or type" aria-label="Search exercises"><div class="filters"><select id="fm" aria-label="Muscle"></select><select id="fe" aria-label="Equipment"></select><select id="ft" aria-label="Type"></select></div><div id="results"></div></div>
+<div id="equip" hidden></div>
+<div id="picker" hidden><label class="dim">Where are you? <select id="place"></select></label><input id="q" placeholder="Search name, muscle or type" aria-label="Search exercises"><div class="filters"><select id="fm" aria-label="Muscle"></select><select id="fe" aria-label="Equipment"></select><select id="ft" aria-label="Type"></select></div><div id="results"></div></div>
 </main><script id="catalog">
 // Add an exercise by copying a line. id must be unique and never change. Retire with archived:true.
 // log: weight_reps | reps | duration | distance_time | weight_distance
@@ -76,6 +77,43 @@ function card(it){const x=byId(it.exId),prev=lastTime(it.exId);
   el('details',{},el('summary',{textContent:'How to do it and muscles'}),...info(byId(it.exId))),
   ...it.sets.map((s,n)=>el('div',{className:'set'},el('span',{textContent:`${n+1}.  ${describe(x,s)}`}),el('button',{textContent:'✕',ariaLabel:'Delete set '+(n+1),onclick:()=>{it.sets.splice(n,1);save();render()}}))),
   ...inputs.map(f=>f.node),el('button',{className:'pri',textContent:'Log set',onclick:log}))}
+// need: every group must be met, by any one item in it. Bodyweight needs nothing.
+const OURS={'bench-press':[['Barbell'],['Bench']],'back-squat':[['Barbell'],['Squat rack']],'deadlift':[['Barbell']],'db-row':[['Dumbbell'],['Bench']],'run':[['Bodyweight','Machine']],'farmer-carry':[['Dumbbell','Kettlebells']],'weighted-chin-up':[['Pull-up bar'],['Weight belt','Dumbbell']],'weighted-dip':[['Dip bars'],['Weight belt','Dumbbell']],'weighted-push-up':[['Weight plate or vest']],'l-sit':[['Dip bars','Parallettes']],'copenhagen-plank':[['Bench']],'wall-sit':[['Bodyweight']]};
+for(const x of CATALOG){const n=x.name.toLowerCase();let need=OURS[x.id];
+ if(!need&&/^(hiking|shuttle runs|running, outdoor|walking, outdoor|trail running|rucking$|quick leap)/.test(n))need=[['Bodyweight']];
+ if(!need){need=x.gear.map(g=>[g]);
+  if(/pull-?ups?\b|chin-?ups?\b|\bchins?\b(?! to)|^hanging|dead hang|chin-over/.test(n))need=[...need.filter(g=>g[0]!=='Bodyweight'&&g[0]!=='Other'&&g[0]!=='Pull-up bar'),['Pull-up bar']];
+  else if(/\bdips?\b/.test(n)&&!/bench|machine|squat|jerk/.test(n))need=[['Dip bars']];
+  if(/bench|incline|decline/.test(n)&&need.some(g=>['Barbell','Dumbbell','EZ curl bar'].includes(g[0])))need.push(['Bench'])}
+ x.need=need;x.gear=[...new Set(need.flat())]}
+const GEAR=[...new Set(CATALOG.flatMap(x=>x.gear))].filter(g=>g!=='Bodyweight').sort();
+const gearName=g=>g==='Other'?'Other specialty gear':g==='Not listed'?'Gear not listed':g;
+db.places=db.places||[];db.active=db.active||'';db.custom=db.custom||[];db.links=db.links||{};db.days=db.days||{};
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const activePlace=()=>db.places.find(p=>p.id===db.active);
+const gearNow=()=>db.days[today()]||activePlace()?.gear||null; // null = everything
+function canDo(x){const g=gearNow();if(!g)return true;
+ return x.need.every(any=>any.some(i=>i==='Bodyweight'||g.includes(i)))||(db.links[x.id]||[]).some(i=>g.includes(i))}
+const allGear=()=>[...GEAR,...db.custom];
+function checks(list_){return el('div',{className:'checks'},...allGear().map(g=>el('label',{},el('input',{type:'checkbox',checked:list_.includes(g),onchange:e=>{const i=list_.indexOf(g);if(e.target.checked&&i<0)list_.push(g);if(!e.target.checked&&i>=0)list_.splice(i,1);save();placeOptions()}}),gearName(g))))}
+function placeOptions(){place.replaceChildren(new Option('Anywhere (show all)',''),...db.places.map(p=>new Option(p.name,p.id)));place.value=db.active}
+let editDate=today();
+function equipment(){
+ const name=el('input',{placeholder:'New place, e.g. Home',ariaLabel:'New place name'});
+ const item=el('input',{placeholder:'Your own gear, e.g. Tractor tire',ariaLabel:'Custom gear name'});
+ const date=el('input',{type:'date',value:editDate,ariaLabel:'One-off date',onchange:()=>{editDate=date.value||today();equipment()}});
+ equip.replaceChildren(
+  el('h3',{textContent:'Places'}),el('p',{className:'dim',textContent:'Tap a place to edit what it has. Bodyweight is always included.'}),
+  ...db.places.map(p=>el('details',{className:'card',open:p.id===db.active},el('summary',{textContent:p.name+(p.id===db.active?' (current)':'')}),
+    el('button',{textContent:'Use this place',onclick:()=>{db.active=p.id;save();placeOptions();equipment()}}),' ',
+    el('button',{textContent:'Delete place',onclick:()=>{if(!confirm('Delete '+p.name+'?'))return;db.places=db.places.filter(y=>y!==p);if(db.active===p.id)db.active='';save();placeOptions();equipment()}}),checks(p.gear))),
+  el('div',{className:'row'},name,el('button',{textContent:'Add place',onclick:()=>{const v=name.value.trim();if(!v)return;const p={id:uid(),name:v,gear:[]};db.places.push(p);db.active=p.id;save();placeOptions();equipment()}})),
+  el('h3',{textContent:'My own gear'}),el('p',{className:'dim',textContent:db.custom.length?db.custom.join(', '):'None yet.'}),
+  el('div',{className:'row'},item,el('button',{textContent:'Add gear',onclick:()=>{const v=item.value.trim();if(!v||allGear().some(g=>g.toLowerCase()===v.toLowerCase()))return;db.custom.push(v);save();equipment()}})),
+  el('h3',{textContent:'One-off day'}),el('p',{className:'dim',textContent:'Changes gear for that date only. Saved places stay as they are.'}),date,
+  ...(db.days[editDate]?[el('div',{className:'card'},checks(db.days[editDate]),el('button',{textContent:'Remove one-off',onclick:()=>{delete db.days[editDate];save();equipment()}}))]
+   :[el('p',{},el('button',{textContent:'Change gear for this date',onclick:()=>{db.days[editDate]=[...(activePlace()?.gear||allGear())];save();equipment()}}))]))}
+const linker=x=>db.custom.length?[el('p',{className:'dim',textContent:'I can do this with my:'}),el('div',{className:'checks'},...db.custom.map(g=>el('label',{},el('input',{type:'checkbox',checked:(db.links[x.id]||[]).includes(g),onchange:e=>{const s=new Set(db.links[x.id]||[]);e.target.checked?s.add(g):s.delete(g);db.links[x.id]=[...s];save()}}),g)))]:[];
 function addExercise(x){let s=open();if(!s){s={id:uid(),started:new Date().toISOString(),kind:'training',ended:null,items:[]};db.sessions.push(s)}s.items.push({id:uid(),exId:x.id,sets:[]});q.value='';save();render();view(false);list.lastChild.scrollIntoView()}
 const info=x=>[el('ol',{},...x.steps.map(t=>el('li',{textContent:t}))),el('p',{className:'dim',textContent:`Main: ${x.primary.join(', ')}. Also: ${x.secondary.join(', ')||'none'}. Equipment: ${x.equipment}.`})];
 let limit=30;
@@ -83,12 +121,13 @@ for(const [sel,label,get] of [[fm,'Muscle',x=>x.primary],[fe,'Gear',x=>x.gear],[
  sel.append(new Option(label+': all',''),...[...new Set(CATALOG.flatMap(get))].sort().map(v=>new Option(v,v)));sel.onchange=()=>{limit=30;results_()}}
 function results_(){const words=q.value.toLowerCase().split(/\s+/).filter(Boolean);
  const found=CATALOG.filter(x=>{const t=[x.name,x.category,x.equipment,...x.primary,...x.secondary].join(' ').toLowerCase();
-  return !x.archived&&words.every(w=>t.includes(w))&&(!fm.value||x.primary.includes(fm.value))&&(!fe.value||x.gear.includes(fe.value))&&(!ft.value||x.category===ft.value)})
+  return !x.archived&&canDo(x)&&words.every(w=>t.includes(w))&&(!fm.value||x.primary.includes(fm.value))&&(!fe.value||x.gear.includes(fe.value))&&(!ft.value||x.category===ft.value)})
   .sort((a,b)=>!!a.imported-!!b.imported||a.name.localeCompare(b.name));
- results.replaceChildren(el('p',{className:'dim',textContent:found.length?found.length+' exercises':'No match. Try clearing a filter.'}),
-  ...found.slice(0,limit).map(x=>el('div',{className:'card'},el('h2',{textContent:x.name}),el('div',{className:'dim',textContent:[x.category,x.primary.join(', '),x.equipment].join(' · ')+(x.imported?' · unreviewed':'')}),el('details',{},el('summary',{textContent:'How to do it'}),...info(x)),el('button',{textContent:'Add to workout',onclick:()=>addExercise(x)}))),
+ results.replaceChildren(el('p',{className:'dim',textContent:(db.days[today()]?'Using today\'s one-off gear. ':'')+(found.length?found.length+' exercises':'No match. Try clearing a filter or changing place.')}),
+  ...found.slice(0,limit).map(x=>el('div',{className:'card'},el('h2',{textContent:x.name}),el('div',{className:'dim',textContent:[x.category,x.primary.join(', '),x.gear.map(gearName).join(', ')].join(' · ')+(x.imported?' · unreviewed':'')}),el('details',{},el('summary',{textContent:'How to do it'}),...info(x),...linker(x)),el('button',{textContent:'Add to workout',onclick:()=>addExercise(x)}))),
   ...(found.length>limit?[el('button',{className:'pri',textContent:'Show more',onclick:()=>{limit+=30;results_()}})]:[]))}
-function view(cat){picker.hidden=!cat;workout.hidden=cat;tabC.className=cat?'on':'';tabW.className=cat?'':'on';if(cat)results_()}
+function view(v){const cat=v===true,eq=v==='equip';picker.hidden=!cat;equip.hidden=!eq;workout.hidden=cat||eq;tabC.className=cat?'on':'';tabE.className=eq?'on':'';tabW.className=cat||eq?'':'on';if(cat){placeOptions();results_()}if(eq)equipment()}
+tabE.onclick=()=>view('equip');place.onchange=()=>{db.active=place.value;limit=30;save();results_()};
 function render(){unit.value=db.unit;const s=open();list.replaceChildren(...(s?s.items.map(card):[]));finish.hidden=!s;
  past.replaceChildren(...db.sessions.filter(s=>s.ended).reverse().slice(0,10).map(s=>el('details',{},el('summary',{textContent:new Date(s.started).toLocaleDateString()+' · '+s.items.length+' exercise(s)'}),...s.items.map(i=>el('p',{textContent:byId(i.exId).name+': '+i.sets.map(v=>describe(byId(i.exId),v)).join(', ')})))))}
 addBtn.onclick=tabC.onclick=()=>view(true);tabW.onclick=()=>view(false);q.oninput=()=>{limit=30;results_()};
@@ -98,7 +137,7 @@ exp.onclick=()=>el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(db,nul
 imp.onclick=()=>file.click();
 file.onchange=async()=>{try{const d=JSON.parse(await file.files[0].text());
  const ok=d.version===1&&['lb','kg'].includes(d.unit)&&Array.isArray(d.sessions)&&d.sessions.every(s=>Array.isArray(s.items)&&s.items.every(i=>byId(i.exId)&&Array.isArray(i.sets)));
- if(!ok)throw 0;if(confirm('Replace the workouts in this app with this backup?')){db=d;for(const k in drafts)delete drafts[k];save();render()}}
+ if(!ok)throw 0;if(confirm('Replace the workouts in this app with this backup?')){db=d;db.places=db.places||[];db.active=db.active||'';db.custom=db.custom||[];db.links=db.links||{};db.days=db.days||{};for(const k in drafts)delete drafts[k];save();render()}}
  catch(e){alert('That file is not a valid backup.')}file.value=''};
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
 save();render();view(false);
